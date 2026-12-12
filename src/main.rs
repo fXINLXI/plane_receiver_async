@@ -33,33 +33,10 @@ static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
-    let mut i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, i2c::Config::default());
-
-    // let rx_fut = async {
-    //     let mut buf = [0u8; 64];
-    //     loop {
-    //         rx.wait_connection().await;
-    //         while let Ok(len) = rx.read_packet(&mut buf).await {
-    //             let mut s: String<64> = String::new();
-
-    //             let _ = write!(
-    //                 s,
-    //                 "odebrano {} bajtów : {}\r\n",
-    //                 len,
-    //                 core::str::from_utf8(&buf[..len]).unwrap(),
-    //             );
-
-    //             if tx.write_packet(s.as_bytes()).await.is_err() {
-    //                 break;
-    //             }
-    //         }
-    //     }
-    // };
     let led = Output::new(p.PIN_23, gpio::Level::Low);
     spawner.spawn(error_blink(led).unwrap());
 
-    ERROR_SIGNAL.signal(false);
+    ERROR_SIGNAL.signal(true);
 }
 
 #[embassy_executor::task] //ready
@@ -77,3 +54,29 @@ async fn error_blink(mut led: Output<'static>) {
         }
     }
 }
+
+//USB
+// let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
+// let rx_fut = async {
+//     let mut buf = [0u8; 64];
+//     loop {
+//         rx.wait_connection().await;
+//         while let Ok(len) = rx.read_packet(&mut buf).await {
+//             let mut s: String<64> = String::new();
+
+//             let _ = write!(
+//                 s,
+//                 "odebrano {} bajtów : {}\r\n",
+//                 len,
+//                 core::str::from_utf8(&buf[..len]).unwrap(),
+//             );
+
+//             if tx.write_packet(s.as_bytes()).await.is_err() {
+//                 break;
+//             }
+//         }
+//     }
+// };
+
+//I2c
+//let mut i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, i2c::Config::default());
