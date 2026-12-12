@@ -1,25 +1,27 @@
 #![no_std]
 #![no_main]
 
-use core::{fmt::Write, range::legacy};
-
 use embassy_futures::select::{Either, select};
-use embassy_rp::i2c::{self, I2c};
-use embassy_rp::peripherals::I2C0;
-use embassy_rp::usb::Driver;
-use embassy_rp::{bind_interrupts, peripherals::USB};
-use embassy_usb::class::cdc_acm::Receiver;
-use embedded_hal_async::i2c::I2c as _;
+use embassy_rp::bind_interrupts;
 
-use embassy_executor::Spawner;
-use embassy_futures::join::join;
-use embassy_rp::gpio::{self, Output};
-use embassy_time::{Duration, Timer};
+use embassy_rp::i2c::{self, I2c};
+use embassy_rp::peripherals::{I2C0, USB};
+use embassy_rp::usb::Driver;
+use embassy_sync::channel::{Channel, Receiver};
+use embassy_usb::class::cdc_acm::Sender;
+use embedded_hal_async::i2c::I2c as _;
 use heapless::String;
+
+use crate::usb::UsbController;
+use embassy_executor::Spawner;
+use embassy_rp::gpio::{self, Output};
+use embassy_time::Timer;
+
 use {defmt_rtt as _, panic_probe as _};
 
 mod usb;
-use usb::UsbController;
+
+mod mpu6050;
 
 use embassy_sync::{blocking_mutex::raw::ThreadModeRawMutex, signal::Signal};
 
@@ -28,6 +30,9 @@ bind_interrupts!(struct Irqs {
 });
 
 static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
+static ABORT: Signal<ThreadModeRawMutex, bool> = Signal::new();
+
+static USB_MESSAGES: Channel<ThreadModeRawMutex, String<32>, 2> = Channel::new();
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -36,10 +41,11 @@ async fn main(spawner: Spawner) {
     let led = Output::new(p.PIN_23, gpio::Level::Low);
     spawner.spawn(error_blink(led).unwrap());
 
-    ERROR_SIGNAL.signal(true);
+    let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
+    spawner.spawn(usb_send(tx).unwrap());
 }
 
-#[embassy_executor::task] //ready
+#[embassy_executor::task]
 async fn error_blink(mut led: Output<'static>) {
     let mut should_blink = false;
     loop {
@@ -55,28 +61,20 @@ async fn error_blink(mut led: Output<'static>) {
     }
 }
 
-//USB
-// let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
-// let rx_fut = async {
-//     let mut buf = [0u8; 64];
-//     loop {
-//         rx.wait_connection().await;
-//         while let Ok(len) = rx.read_packet(&mut buf).await {
-//             let mut s: String<64> = String::new();
+#[embassy_executor::task]
+async fn usb_send(mut tx: Sender<'static, Driver<'static, USB>>) {
+    loop {
+        tx.wait_connection().await;
 
-//             let _ = write!(
-//                 s,
-//                 "odebrano {} bajtów : {}\r\n",
-//                 len,
-//                 core::str::from_utf8(&buf[..len]).unwrap(),
-//             );
+        loop {
+            let msg = USB_MESSAGES.receive().await;
 
-//             if tx.write_packet(s.as_bytes()).await.is_err() {
-//                 break;
-//             }
-//         }
-//     }
-// };
-
-//I2c
-//let mut i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, i2c::Config::default());
+            if tx.write_packet(msg.as_bytes()).await.is_err() {
+                break; // rozłączono, czekaj od nowa
+            }
+            if tx.write_packet(b"\r\n").await.is_err() {
+                break;
+            }
+        }
+    }
+}
