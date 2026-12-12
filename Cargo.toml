@@ -28,6 +28,11 @@ embassy-time = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"]
 
 cortex-m = { version = "0.7.7" }
 embassy-rp = { version = "0.9", features = ["defmt", "unstable-pac", "time-driver", "critical-section-impl", "rp2040"] }
+embassy-futures = "0.1.2"
+heapless = "0.9.4"
+embassy-usb = { version = "0.5", features = ["defmt"] }
+static_cell = "2.1.1"
+portable-atomic = { version = "1.15.0", default-features = false, features = ["critical-section"] }
 [profile.release]
 debug = 2
 lto = true
