@@ -7,9 +7,8 @@ use embassy_rp::bind_interrupts;
 use embassy_rp::i2c::{self, I2c};
 use embassy_rp::peripherals::{I2C0, USB};
 use embassy_rp::usb::Driver;
-use embassy_sync::channel::{Channel, Receiver};
+use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::Sender;
-use embedded_hal_async::i2c::I2c as _;
 use heapless::String;
 
 use crate::usb::UsbController;
@@ -41,8 +40,13 @@ async fn main(spawner: Spawner) {
     let led = Output::new(p.PIN_23, gpio::Level::Low);
     spawner.spawn(error_blink(led).unwrap());
 
-    let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
+    let UsbController { tx, rx: _ } = UsbController::init(&spawner, p.USB);
     spawner.spawn(usb_send(tx).unwrap());
+
+    let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
+    let Ok(mut mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
+        return;
+    };
 }
 
 #[embassy_executor::task]
