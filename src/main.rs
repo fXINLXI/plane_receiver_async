@@ -3,11 +3,13 @@
 
 use core::{fmt::Write, range::legacy};
 
-use embassy_rp::i2c;
+use embassy_futures::select::{Either, select};
+use embassy_rp::i2c::{self, I2c};
 use embassy_rp::peripherals::I2C0;
 use embassy_rp::usb::Driver;
 use embassy_rp::{bind_interrupts, peripherals::USB};
 use embassy_usb::class::cdc_acm::Receiver;
+use embedded_hal_async::i2c::I2c as _;
 
 use embassy_executor::Spawner;
 use embassy_futures::join::join;
@@ -25,11 +27,14 @@ bind_interrupts!(struct Irqs {
     I2C0_IRQ => i2c::InterruptHandler<I2C0>;
 });
 
+static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
     let UsbController { mut tx, mut rx } = UsbController::init(&spawner, p.USB);
+    let mut i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, i2c::Config::default());
 
     // let rx_fut = async {
     //     let mut buf = [0u8; 64];
@@ -51,7 +56,24 @@ async fn main(spawner: Spawner) {
     //         }
     //     }
     // };
+    let led = Output::new(p.PIN_23, gpio::Level::Low);
+    spawner.spawn(error_blink(led).unwrap());
+
+    ERROR_SIGNAL.signal(false);
 }
 
-#[embassy_executor::task]
-async fn blink(mut led: Output<'static>) {}
+#[embassy_executor::task] //ready
+async fn error_blink(mut led: Output<'static>) {
+    let mut should_blink = false;
+    loop {
+        if should_blink {
+            match select(Timer::after_millis(100), ERROR_SIGNAL.wait()).await {
+                Either::First(_) => led.toggle(),
+                Either::Second(value) => should_blink = value,
+            }
+        } else {
+            led.set_low();
+            should_blink = ERROR_SIGNAL.wait().await;
+        }
+    }
+}
