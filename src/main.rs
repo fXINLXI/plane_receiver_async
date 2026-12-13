@@ -4,6 +4,7 @@
 use embassy_futures::select::{Either, select};
 use embassy_rp::bind_interrupts;
 
+use core::fmt::Write;
 use embassy_rp::i2c::{self, I2c};
 use embassy_rp::peripherals::{I2C0, USB};
 use embassy_rp::usb::Driver;
@@ -30,7 +31,6 @@ bind_interrupts!(struct Irqs {
 
 static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
 static ABORT: Signal<ThreadModeRawMutex, bool> = Signal::new();
-
 static USB_MESSAGES: Channel<ThreadModeRawMutex, String<32>, 2> = Channel::new();
 
 #[embassy_executor::main]
@@ -47,6 +47,19 @@ async fn main(spawner: Spawner) {
     let Ok(mut mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
         return;
     };
+
+    loop {
+        match mpu.gyro().await {
+            Ok(acc) => {
+                let mut msg: String<32> = String::new();
+                if write!(msg, "{} {} {}", acc[0], acc[1], acc[2]).is_ok() {
+                    USB_MESSAGES.send(msg).await;
+                }
+            }
+            Err(_) => ERROR_SIGNAL.signal(true),
+        }
+        Timer::after_millis(100).await;
+    }
 }
 
 #[embassy_executor::task]
