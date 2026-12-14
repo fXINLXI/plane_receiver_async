@@ -23,7 +23,7 @@ pub struct UsbController {
 }
 
 impl UsbController {
-    pub fn init(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
+    pub fn new(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
         let driver = Driver::new(usb, Irqs);
 
         let mut config = Config::new(0xc0de, 0xcafe);

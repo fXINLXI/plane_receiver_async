@@ -29,12 +29,10 @@ impl Mpu6050 {
             }
             Ok(Err(e)) => {
                 message_usb("MPU6050 INIT ERROR: Unknown");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::I2c(e))
             }
             Err(_) => {
                 message_usb("MPU6050 INIT ERROR: Timeout");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::Timeout)
             }
         }
@@ -54,12 +52,10 @@ impl Mpu6050 {
             }
             Ok(Err(e)) => {
                 message_usb("MPU6050 CONFIG ERROR: Unknown");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::I2c(e))
             }
             Err(_) => {
                 message_usb("MPU6050 CONFIG ERROR: Timeout");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::Timeout)
             }
         }
@@ -82,12 +78,10 @@ impl Mpu6050 {
             ]),
             Ok(Err(e)) => {
                 message_usb("MPU6050 ACCEL ERROR: Unknown");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::I2c(e))
             }
             Err(_) => {
                 message_usb("MPU6050 ACCEL ERROR: Timeout");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::Timeout)
             }
         }
@@ -110,12 +104,10 @@ impl Mpu6050 {
             ]),
             Ok(Err(e)) => {
                 message_usb("MPU6050 GYRO ERROR: Unknown");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::I2c(e))
             }
             Err(_) => {
                 message_usb("MPU6050 GYRO ERROR: Timeout");
-                ERROR_SIGNAL.signal(true);
                 Err(MpuError::Timeout)
             }
         }
