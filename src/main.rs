@@ -61,20 +61,15 @@ async fn main(spawner: Spawner) {
     let mut cfg = SpiConfig::default();
 
     let mut radio = sx1262::Sx1262::new(spi, cs, rst, rf_sw, busy, int);
-
-    let status = match radio.test().await {
-        Ok(true) => "SX1262 OK",
-        Ok(false) => "SX1262 zly odczyt",
-        Err(_) => "SX1262 blad SPI",
-    };
-    if let Ok(s) = String::try_from(status) {
-        let _ = USB_MESSAGES.try_send(s);
-    }
+    let _ = radio.config().await;
+    radio.test().await;
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
     let Ok(mut mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
         return;
     };
+
+    core::future::pending::<()>().await;
 }
 
 #[embassy_executor::task]

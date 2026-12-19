@@ -1,3 +1,5 @@
+use core::time::Duration;
+
 use cortex_m::Peripherals;
 use embassy_rp::{
     gpio::{Input, Output},
@@ -41,55 +43,42 @@ impl Sx1262 {
         }
     }
 
-    pub async fn config(&mut self) {
-        self.cs.set_low();
+    pub async fn config(&mut self) -> Result<(), RadioError> {
+        self.rst.set_low(); //reset the chip
+        Timer::after_millis(1).await;
+        self.rst.set_high();
+        Timer::after_millis(10).await;
 
+        self.send_spi_command(&[0x97, 0x02, 0x00, 0x01, 0x40])
+            .await?; // apply 1.8V to TCXO
+        self.send_spi_command(&[0x89, 0x7F]).await?; // calibrate
+        self.send_spi_command(&[0x80, 0x01]).await?; //set chip in STDBY_XOSC mode
+        self.send_spi_command(&[0x9d, 0x01]).await?; // set DIO2 as rf sw
+        self.send_spi_command(&[0x8A, 0x00]).await?; //set lora to GFSK mode
+        self.send_spi_command(&[0x98, 0xD7, 0xDB]).await?; // CalibrateImage 863–870 MHz
+        self.send_spi_command(&[0x86, 0x36, 0x40, 0x00, 0x00])
+            .await?; // set frequency to 868mHz
+        Ok(())
+    }
+
+    pub async fn test(&mut self) {
+        self.rf_sw.set_high();
+        let _ = self.send_spi_command(&[0x95, 0x02, 0x02, 0x00, 0x01]).await;
+        let _ = self.send_spi_command(&[0x8E, 0x0E, 0x04]).await;
+        let _ = self.send_spi_command(&[0xD1]).await;
+
+        let mut buf = [0x17, 0x00, 0x00, 0x00];
+        self.cs.set_low();
+        let _ = self.spi.transfer_in_place(&mut buf).await;
         self.cs.set_high();
     }
 
-    pub async fn test(&mut self) -> Result<bool, RadioError> {
-        Timer::after_millis(500).await;
-
-        let mut buf = [0x1D, 0x07, 0x40, 0x00, 0x00, 0x00];
-
+    async fn send_spi_command(&mut self, buffer: &[u8]) -> Result<(), RadioError> {
+        self.busy.wait_for_low().await;
         self.cs.set_low();
-        let wynik = self.spi.transfer_in_place(&mut buf).await;
+        let result = self.spi.write(buffer).await;
         self.cs.set_high();
-        wynik.map_err(RadioError::Spi)?;
-
-        defmt::info!("odczyt: {=[u8]:x}", buf);
-
-        Ok(buf[4] == 0x14 && buf[5] == 0x24)
+        Timer::after_nanos(700).await;
+        result.map_err(RadioError::Spi)
     }
 }
-
-// bind_interrupts!(struct Irqs {
-//     I2C0_IRQ => i2c::InterruptHandler<I2C0>;
-//     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
-// });
-
-// let mut cfg = SpiConfig::default();
-// cfg.frequency = 1_000_000; // 1 MHz na początek
-
-// let mut spi = Spi::new(
-//     p.SPI0,
-//     p.PIN_18,  // SCK
-//     p.PIN_19,  // MOSI
-//     p.PIN_16,  // MISO
-//     p.DMA_CH0, // TX
-//     p.DMA_CH1, // RX
-//     cfg,
-// );
-// let mut cs = Output::new(p.PIN_17, Level::High); // CS ręcznie
-
-// // jednoczesny zapis i odczyt
-// let tx = [0x9F, 0x00, 0x00, 0x00]; // przykładowe dane
-// let mut rx = [0u8; 4];
-
-// cs.set_low();
-// let wynik = spi.transfer(&mut rx, &tx).await;
-// cs.set_high(); // także po błędzie
-
-// if wynik.is_err() {
-//     ERROR_SIGNAL.signal(true);
-// }
