@@ -60,9 +60,17 @@ async fn main(spawner: Spawner) {
     let mut int = Input::new(p.PIN_1, gpio::Pull::Up);
     let mut cfg = SpiConfig::default();
 
+    if let Ok(s) = String::<32>::try_from("test start") {
+        let _ = USB_MESSAGES.try_send(s);
+    }
+
     let mut radio = sx1262::Sx1262::new(spi, cs, rst, rf_sw, busy, int);
     let _ = radio.config().await;
     radio.test().await;
+
+    if let Ok(s) = String::<32>::try_from("test stop") {
+        let _ = USB_MESSAGES.try_send(s);
+    }
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
     let Ok(mut mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {

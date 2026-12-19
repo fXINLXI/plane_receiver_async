@@ -4,9 +4,6 @@ use embassy_time::{Duration, with_timeout};
 use embedded_hal_async::i2c::I2c as _;
 use heapless::String;
 
-use crate::USB_MESSAGES;
-use crate::{ABORT, ERROR_SIGNAL};
-
 pub struct Mpu6050 {
     i2c: I2c<'static, I2C0, Async>,
     addr: u8,
@@ -27,14 +24,8 @@ impl Mpu6050 {
                 embassy_time::Timer::after_millis(100).await;
                 Ok(Self { i2c, addr })
             }
-            Ok(Err(e)) => {
-                message_usb("MPU6050 INIT ERROR: Unknown");
-                Err(MpuError::I2c(e))
-            }
-            Err(_) => {
-                message_usb("MPU6050 INIT ERROR: Timeout");
-                Err(MpuError::Timeout)
-            }
+            Ok(Err(e)) => Err(MpuError::I2c(e)),
+            Err(_) => Err(MpuError::Timeout),
         }
     }
 
@@ -50,14 +41,8 @@ impl Mpu6050 {
                 embassy_time::Timer::after_millis(100).await;
                 Ok(())
             }
-            Ok(Err(e)) => {
-                message_usb("MPU6050 CONFIG ERROR: Unknown");
-                Err(MpuError::I2c(e))
-            }
-            Err(_) => {
-                message_usb("MPU6050 CONFIG ERROR: Timeout");
-                Err(MpuError::Timeout)
-            }
+            Ok(Err(e)) => Err(MpuError::I2c(e)),
+            Err(_) => Err(MpuError::Timeout),
         }
     }
 
@@ -76,14 +61,8 @@ impl Mpu6050 {
                 i16::from_be_bytes([b[2], b[3]]),
                 i16::from_be_bytes([b[4], b[5]]),
             ]),
-            Ok(Err(e)) => {
-                message_usb("MPU6050 ACCEL ERROR: Unknown");
-                Err(MpuError::I2c(e))
-            }
-            Err(_) => {
-                message_usb("MPU6050 ACCEL ERROR: Timeout");
-                Err(MpuError::Timeout)
-            }
+            Ok(Err(e)) => Err(MpuError::I2c(e)),
+            Err(_) => Err(MpuError::Timeout),
         }
     }
 
@@ -102,20 +81,8 @@ impl Mpu6050 {
                 i16::from_be_bytes([b[2], b[3]]),
                 i16::from_be_bytes([b[4], b[5]]),
             ]),
-            Ok(Err(e)) => {
-                message_usb("MPU6050 GYRO ERROR: Unknown");
-                Err(MpuError::I2c(e))
-            }
-            Err(_) => {
-                message_usb("MPU6050 GYRO ERROR: Timeout");
-                Err(MpuError::Timeout)
-            }
+            Ok(Err(e)) => Err(MpuError::I2c(e)),
+            Err(_) => Err(MpuError::Timeout),
         }
-    }
-}
-
-fn message_usb(tekst: &str) {
-    if let Ok(s) = String::<32>::try_from(tekst) {
-        let _ = USB_MESSAGES.try_send(s);
     }
 }
