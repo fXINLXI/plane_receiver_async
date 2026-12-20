@@ -2,7 +2,6 @@ use embassy_rp::i2c::{self, Async, I2c};
 use embassy_rp::peripherals::I2C0;
 use embassy_time::{Duration, with_timeout};
 use embedded_hal_async::i2c::I2c as _;
-use heapless::String;
 
 pub struct Mpu6050 {
     i2c: I2c<'static, I2C0, Async>,
@@ -27,6 +26,10 @@ impl Mpu6050 {
             Ok(Err(e)) => Err(MpuError::I2c(e)),
             Err(_) => Err(MpuError::Timeout),
         }
+    }
+
+    pub async fn deconstruct(self) -> (I2c<'static, I2C0, Async>, u8) {
+        (self.i2c, self.addr)
     }
 
     pub async fn config(&mut self) -> Result<(), MpuError> {

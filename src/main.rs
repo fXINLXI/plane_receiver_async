@@ -2,14 +2,12 @@
 #![no_main]
 
 use embassy_futures::select::{Either, select};
-use embassy_rp::pio::program::WaitSource::GPIO;
+use embassy_rp::bind_interrupts;
+use embassy_rp::spi::Config as SpiConfig;
 use embassy_rp::spi::Spi;
-use embassy_rp::spi::{Async, Config as SpiConfig};
-use embassy_rp::{bind_interrupts, dma};
 
-use core::fmt::Write;
 use embassy_rp::i2c::{self, I2c};
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, I2C0, USB};
+use embassy_rp::peripherals::{I2C0, USB};
 use embassy_rp::usb::Driver;
 use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::Sender;
@@ -53,12 +51,12 @@ async fn main(spawner: Spawner) {
     let spi = Spi::new(
         p.SPI1, p.PIN_10, p.PIN_11, p.PIN_8, p.DMA_CH0, p.DMA_CH1, cfg,
     );
-    let mut cs = Output::new(p.PIN_9, Level::High);
-    let mut rst = Output::new(p.PIN_3, Level::High);
-    let mut rf_sw = Output::new(p.PIN_2, Level::High);
-    let mut busy = Input::new(p.PIN_0, gpio::Pull::Up);
-    let mut int = Input::new(p.PIN_1, gpio::Pull::Up);
-    let mut cfg = SpiConfig::default();
+    let cs = Output::new(p.PIN_9, Level::High);
+    let rst = Output::new(p.PIN_3, Level::High);
+    let rf_sw = Output::new(p.PIN_2, Level::High);
+    let busy = Input::new(p.PIN_0, gpio::Pull::Up);
+    let int = Input::new(p.PIN_1, gpio::Pull::Up);
+    let _cfg = SpiConfig::default();
 
     if let Ok(s) = String::<32>::try_from("test start") {
         let _ = USB_MESSAGES.try_send(s);
@@ -66,14 +64,13 @@ async fn main(spawner: Spawner) {
 
     let mut radio = sx1262::Sx1262::new(spi, cs, rst, rf_sw, busy, int);
     let _ = radio.config().await;
-    radio.test().await;
 
     if let Ok(s) = String::<32>::try_from("test stop") {
         let _ = USB_MESSAGES.try_send(s);
     }
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
-    let Ok(mut mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
+    let Ok(_mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
         return;
     };
 
