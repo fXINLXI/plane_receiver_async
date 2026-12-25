@@ -23,6 +23,7 @@ pub struct UsbController {
 }
 
 impl UsbController {
+    #[allow(dead_code)]
     pub fn new(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
         let driver = Driver::new(usb, Irqs);
 

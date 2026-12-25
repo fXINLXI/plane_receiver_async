@@ -21,6 +21,7 @@ pub struct Sx1262 {
 }
 
 impl Sx1262 {
+    #[allow(dead_code)]
     pub fn new(
         spi: Spi<'static, SPI1, Async>,
         mut cs: Output<'static>,
@@ -40,6 +41,7 @@ impl Sx1262 {
         }
     }
 
+    #[allow(dead_code)]
     pub fn deconstruct(
         self,
     ) -> (
@@ -53,6 +55,7 @@ impl Sx1262 {
         (self.spi, self.cs, self.rst, self.rf_sw, self.busy, self.int)
     }
 
+    #[allow(dead_code)]
     pub async fn config(&mut self) -> Result<(), RadioError> {
         self.rst.set_low(); //reset the chip
         Timer::after_millis(1).await;
@@ -81,6 +84,7 @@ impl Sx1262 {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn send_spi_command(&mut self, buffer: &[u8]) -> Result<(), embassy_rp::spi::Error> {
         self.busy.wait_for_low().await;
         self.cs.set_low();
@@ -89,6 +93,7 @@ impl Sx1262 {
         result
     }
 
+    #[allow(dead_code)]
     async fn send_spi_command_with_timeout(
         &mut self,
         buffer: &[u8],

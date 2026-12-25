@@ -15,6 +15,7 @@ pub enum MpuError {
 }
 
 impl Mpu6050 {
+    #[allow(dead_code)]
     pub async fn new(mut i2c: I2c<'static, I2C0, Async>, addr: u8) -> Result<Self, MpuError> {
         let result = with_timeout(Duration::from_millis(10), i2c.write(addr, &[0x6B, 0x00])).await;
 
@@ -28,10 +29,12 @@ impl Mpu6050 {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn deconstruct(self) -> (I2c<'static, I2C0, Async>, u8) {
         (self.i2c, self.addr)
     }
 
+    #[allow(dead_code)]
     pub async fn config(&mut self) -> Result<(), MpuError> {
         let result = with_timeout(
             Duration::from_millis(10),
@@ -49,6 +52,7 @@ impl Mpu6050 {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn accel(&mut self) -> Result<[i16; 3], MpuError> {
         let mut b = [0u8; 6];
 
@@ -69,6 +73,7 @@ impl Mpu6050 {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn gyro(&mut self) -> Result<[i16; 3], MpuError> {
         let mut b = [0u8; 6];
 

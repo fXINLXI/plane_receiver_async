@@ -21,6 +21,7 @@ use embassy_time::Timer;
 use {defmt_rtt as _, panic_probe as _};
 
 mod mpu6050;
+mod sd;
 mod sx1262;
 mod usb;
 
