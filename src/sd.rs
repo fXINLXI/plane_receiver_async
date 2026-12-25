@@ -15,7 +15,7 @@ pub enum SdError {
 pub struct Sd {
     spi: Spi<'static, SPI0, Async>,
     cs: Output<'static>,
-    sd_det: Input<'static>,
+    pub sd_det: Input<'static>,
 }
 
 impl Sd {

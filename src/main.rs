@@ -47,10 +47,11 @@ async fn main(spawner: Spawner) {
 
     Timer::after_millis(2000).await;
 
-    let mut cfg = SpiConfig::default();
-    cfg.frequency = 1_000_000;
-    let spi = Spi::new(
-        p.SPI1, p.PIN_10, p.PIN_11, p.PIN_8, p.DMA_CH0, p.DMA_CH1, cfg,
+    //sx1262
+    let mut spi1_cfg = SpiConfig::default();
+    spi1_cfg.frequency = 1_000_000;
+    let spi1 = Spi::new(
+        p.SPI1, p.PIN_10, p.PIN_11, p.PIN_8, p.DMA_CH0, p.DMA_CH1, spi1_cfg,
     );
     let cs = Output::new(p.PIN_9, Level::High);
     let rst = Output::new(p.PIN_3, Level::High);
@@ -59,15 +60,25 @@ async fn main(spawner: Spawner) {
     let int = Input::new(p.PIN_1, gpio::Pull::Up);
     let _cfg = SpiConfig::default();
 
-    if let Ok(s) = String::<32>::try_from("test start") {
-        let _ = USB_MESSAGES.try_send(s);
-    }
-
-    let mut radio = sx1262::Sx1262::new(spi, cs, rst, rf_sw, busy, int);
+    let mut radio = sx1262::Sx1262::new(spi1, cs, rst, rf_sw, busy, int);
     let _ = radio.config().await;
 
-    if let Ok(s) = String::<32>::try_from("test stop") {
-        let _ = USB_MESSAGES.try_send(s);
+    //microSD
+    let mut spi0_cfg = SpiConfig::default();
+    spi0_cfg.frequency = 1_000_000;
+    let spi0 = Spi::new(
+        p.SPI0, p.PIN_6, p.PIN_7, p.PIN_4, p.DMA_CH2, p.DMA_CH3, spi0_cfg,
+    );
+
+    let sd_cs = Output::new(p.PIN_5, Level::High);
+    let sd_det = Input::new(p.PIN_14, gpio::Pull::Up);
+
+    let microSD = sd::Sd::new(spi0, sd_cs, sd_det);
+
+    loop {
+        let state = microSD.sd_det.get_level() == Level::High;
+        ERROR_SIGNAL.signal(state);
+        Timer::after_millis(10).await;
     }
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
@@ -83,13 +94,17 @@ async fn error_blink(mut led: Output<'static>) {
     let mut should_blink = false;
     loop {
         if should_blink {
-            match select(Timer::after_millis(100), ERROR_SIGNAL.wait()).await {
-                Either::First(_) => led.toggle(),
-                Either::Second(value) => should_blink = value,
-            }
+            led.toggle();
+            Timer::after_millis(100).await;
+            led.toggle();
+            Timer::after_millis(100).await;
         } else {
             led.set_low();
             should_blink = ERROR_SIGNAL.wait().await;
+        }
+
+        if (ERROR_SIGNAL.signaled()) {
+            should_blink = ERROR_SIGNAL.try_take().unwrap();
         }
     }
 }
