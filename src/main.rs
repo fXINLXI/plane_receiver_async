@@ -1,7 +1,6 @@
 #![no_std]
 #![no_main]
 
-use embassy_futures::select::{Either, select};
 use embassy_rp::bind_interrupts;
 use embassy_rp::spi::Config as SpiConfig;
 use embassy_rp::spi::Spi;
@@ -103,7 +102,7 @@ async fn error_blink(mut led: Output<'static>) {
             should_blink = ERROR_SIGNAL.wait().await;
         }
 
-        if (ERROR_SIGNAL.signaled()) {
+        if ERROR_SIGNAL.signaled() {
             should_blink = ERROR_SIGNAL.try_take().unwrap();
         }
     }
