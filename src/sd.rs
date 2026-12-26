@@ -5,9 +5,9 @@ use embassy_rp::{
     peripherals::SPI0,
     spi::{self, Async, Spi},
 };
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 
-use crate::sd::SdError::BadResponse;
+use crate::sd::SdError::{BadResponse, WrongCardType};
 
 #[derive(Debug, defmt::Format)]
 pub enum SdError {
@@ -15,7 +15,7 @@ pub enum SdError {
     Timeout,
     NoCard,
     BadResponse(u8),
-    WrongCardVersion,
+    WrongCardType,
 }
 pub struct Sd {
     spi: Spi<'static, SPI0, Async>,
@@ -24,6 +24,7 @@ pub struct Sd {
 }
 
 impl Sd {
+    ///sd_det must be pullup
     #[allow(dead_code)]
     pub fn new(
         spi: Spi<'static, SPI0, Async>,
@@ -39,7 +40,7 @@ impl Sd {
         (self.spi, self.cs, self.sd_det)
     }
 
-    //works only for sd v2
+    ///works only for sd v2 SDHC and SDXC
     pub async fn init(&mut self) -> Result<(), SdError> {
         if self.sd_det.is_high() {
             return Err(SdError::NoCard);
@@ -53,9 +54,12 @@ impl Sd {
             self.flush().await?;
         }
 
-        self.reset().await?;
-        self.check_version().await?;
+        self.reset().await?; //CMD0
+        self.check_version().await?; //CMD8
+        self.start_init().await?; //ACMD41
+        self.check_addressing().await?; //CMD58
 
+        self.spi.set_frequency(4_000_000);
         Ok(())
     }
 
@@ -76,6 +80,7 @@ impl Sd {
         Err(last)
     }
 
+    ///checks if SD is v2
     async fn check_version(&mut self) -> Result<(), SdError> {
         let r = self.command(8, 0x01AA, 0x87).await?;
         if r == 0x01 {
@@ -91,11 +96,53 @@ impl Sd {
         } else {
             let _ = self.end().await;
             if r & 0x04 == 0x04 {
-                return Err(SdError::WrongCardVersion); // r == 0x05 (illegal command) -> v1 card
+                return Err(SdError::WrongCardType); // r == 0x05 (illegal command) -> v1 card
             }
             return Err(SdError::BadResponse(r));
         };
         Ok(())
+    }
+
+    ///only works for SD v2
+    async fn start_init(&mut self) -> Result<(), SdError> {
+        let start = Instant::now();
+        loop {
+            let r55 = self.command_r1(55, 0, 0x65).await?;
+            if r55 & 0xFE != 0 {
+                return Err(SdError::BadResponse(r55));
+            }
+            match self.command_r1(41, 0x4000_0000, 0x77).await? {
+                0x00 => return Ok(()),
+                0x01 => {}
+                r => return Err(SdError::BadResponse(r)),
+            }
+            if start.elapsed() > Duration::from_millis(1000) {
+                return Err(SdError::Timeout);
+            }
+            Timer::after_millis(10).await;
+        }
+    }
+
+    ///check if SD supports block addressing (only SDHC and SDXC)
+    async fn check_addressing(&mut self) -> Result<(), SdError> {
+        let r = self.command(58, 0, 0xFD).await?;
+        if r != 0x00 {
+            let _ = self.end().await;
+            return Err(SdError::BadResponse(r));
+        }
+        let mut ocr = [0xFF; 4];
+        let result = self.transfer(&mut ocr).await;
+        let end = self.end().await;
+        result?;
+        end?;
+        if ocr[0] & 0x80 == 0 {
+            return Err(SdError::BadResponse(ocr[0]));
+        }
+        if ocr[0] & 0x40 != 0 {
+            return Ok(());
+        } else {
+            return Err(WrongCardType);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -109,7 +156,7 @@ impl Sd {
         Ok(r)
     }
 
-    // need to call end() after this function (cs remains low after this function)
+    /// need to call end() after this function (cs remains low after this function)
     #[allow(dead_code)]
     async fn command(&mut self, cmd: u8, arg: u32, crc: u8) -> Result<u8, SdError> {
         self.start().await?;
@@ -172,53 +219,4 @@ impl Sd {
         let mut buf: [u8; 1] = [0xff];
         self.transfer(&mut buf).await
     }
-
-    //
-
-    // //
-
-    // pub async fn init(&mut self) -> Result<(), SdError> {
-
-    //     // ACMD41 aż karta wyjdzie z idle (R1 = 0x00)
-    //     let start = Instant::now();
-    //     loop {
-    //         let r55 = self.command_r1(55, 0, 0x65).await?;
-    //         if r55 > 0x01 {
-    //             return Err(SdError::BadResponse(r55));
-    //         }
-    //         let hcs = if v2 { 0x4000_0000 } else { 0 };
-    //         let r = self.command_r1(41, hcs, 0x77).await?;
-    //         if r == 0x00 {
-    //             break;
-    //         }
-    //         if start.elapsed() > Duration::from_millis(INIT_TIMEOUT_MS) {
-    //             return Err(SdError::Timeout);
-    //         }
-    //         Timer::after_millis(10).await;
-    //     }
-
-    //     // CMD58: odczyt OCR, bit 30 (CCS) = SDHC/SDXC (adresowanie blokami)
-    //     let r = self.command(58, 0, 0xFD).await?;
-    //     if r != 0x00 {
-    //         self.end().await;
-    //         return Err(SdError::BadResponse(r));
-    //     }
-    //     let mut ocr = [0xFF; 4];
-    //     let res = self.xfer(&mut ocr).await;
-    //     self.end().await;
-    //     res?;
-    //     self.sdhc = ocr[0] & 0x40 != 0;
-
-    //     // karty SDSC: wymuś blok 512 B
-    //     if !self.sdhc {
-    //         let r = self.command_r1(16, 512, 0x15).await?;
-    //         if r != 0x00 {
-    //             return Err(SdError::BadResponse(r));
-    //         }
-    //     }
-
-    //     // teraz można przyspieszyć magistralę
-    //     self.spi.set_frequency(12_000_000);
-    //     Ok(())
-    // }
 }
