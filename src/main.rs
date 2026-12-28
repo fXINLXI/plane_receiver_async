@@ -72,12 +72,10 @@ async fn main(spawner: Spawner) {
     let sd_cs = Output::new(p.PIN_5, Level::High);
     let sd_det = Input::new(p.PIN_14, gpio::Pull::Up);
 
-    let microSD = sd::Sd::new(spi0, sd_cs, sd_det);
+    let mut microSD = sd::Sd::new(spi0, sd_cs, sd_det);
 
-    loop {
-        let state = microSD.sd_det.get_level() == Level::High;
-        ERROR_SIGNAL.signal(state);
-        Timer::after_millis(10).await;
+    if microSD.init().await.is_err() {
+        let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD init error").unwrap());
     }
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
