@@ -1,9 +1,11 @@
 #![no_std]
 #![no_main]
 
+use core::fmt::Write;
 use core::time;
 
 use embassy_rp::bind_interrupts;
+use embassy_rp::pac::timer;
 use embassy_rp::spi::Config as SpiConfig;
 use embassy_rp::spi::Spi;
 
@@ -12,6 +14,7 @@ use embassy_rp::peripherals::{I2C0, USB};
 use embassy_rp::usb::Driver;
 use embassy_sync::channel::Channel;
 use embassy_usb::class::cdc_acm::Sender;
+use embassy_usb::msos::MinimumRecoveryTimeDescriptor;
 use heapless::String;
 
 use crate::usb::UsbController;
@@ -35,6 +38,7 @@ bind_interrupts!(struct Irqs {
 static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
 static ABORT: Signal<ThreadModeRawMutex, bool> = Signal::new();
 static USB_MESSAGES: Channel<ThreadModeRawMutex, String<32>, 2> = Channel::new();
+static LOGS: Channel<ThreadModeRawMutex, String<32>, 7> = Channel::new();
 
 pub const DEBUG_MODE: bool = false;
 
@@ -72,34 +76,25 @@ async fn main(spawner: Spawner) {
     let spi0 = Spi::new(
         p.SPI0, p.PIN_6, p.PIN_7, p.PIN_4, p.DMA_CH2, p.DMA_CH3, spi0_cfg,
     );
-
     let sd_cs = Output::new(p.PIN_5, Level::High);
     let sd_det = Input::new(p.PIN_14, gpio::Pull::Up);
-
     let mut microSD = sd::Sd::new(spi0, sd_cs, sd_det);
-
-    if let Err(e) = microSD.init().await {
-        let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD init error").unwrap());
-        loop {
-            Timer::after_millis(1000).await;
-        }
-    }
-    Timer::after_millis(10).await;
-    let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD init finished").unwrap());
-
-    Timer::after_millis(10).await;
-    if let Err(e) = microSD.start_logging().await {
-        ERROR_SIGNAL.signal(true);
-    } else if let Err(e) = microSD.log(b"test").await {
-        ERROR_SIGNAL.signal(true);
-    } else {
-        let _ = USB_MESSAGES.try_send(String::try_from("SD end log").unwrap());
-    }
+    spawner.spawn(logger(microSD).unwrap());
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());
     let Ok(_mpu) = mpu6050::Mpu6050::new(i2c, 0x68).await else {
         return;
     };
+
+    let mut counter: i32 = 0;
+    loop {
+        let mut log: String<32> = String::new();
+        write!(log, "{} ", counter).unwrap();
+
+        LOGS.send(String::try_from(log).unwrap()).await;
+        counter = counter.wrapping_add(1);
+        Timer::after_millis(1000).await;
+    }
 
     core::future::pending::<()>().await;
 }
@@ -142,4 +137,75 @@ async fn usb_send(mut tx: Sender<'static, Driver<'static, USB>>) {
     }
 }
 
-//TODO: mpu deconstructor
+#[embassy_executor::task]
+async fn logger(mut sd: sd::Sd) {
+    let mut pending: Option<String<32>> = None;
+
+    loop {
+        loop {
+            let mut result = sd.init().await;
+            if result.is_ok() {
+                result = sd.start_logging().await;
+            }
+            if result.is_err() {
+                ERROR_SIGNAL.signal(true);
+            }
+
+            match result {
+                Ok(()) => break,
+                Err(sd::SdError::NoCard) => {
+                    usb_msg("SD not detected");
+                    sd.sd_det.wait_for_low().await;
+                }
+                Err(sd::SdError::WrongCardType) => {
+                    usb_msg("wrong SD card");
+                    sd.sd_det.wait_for_high().await;
+                    sd.sd_det.wait_for_low().await;
+                }
+                Err(sd::SdError::Overflow) => {
+                    usb_msg("SD overflow");
+                    sd.sd_det.wait_for_high().await;
+                }
+                Err(sd::SdError::Timeout) => {
+                    usb_msg("SD timeout");
+                    Timer::after_millis(100).await;
+                }
+                Err(sd::SdError::Spi(e)) => {
+                    usb_msg("SD spi error");
+                    Timer::after_millis(100).await;
+                    continue;
+                }
+                Err(sd::SdError::BadResponse(r)) => {
+                    usb_msg("SD bad response");
+                    Timer::after_millis(100).await;
+                    continue;
+                }
+            }
+        }
+
+        ERROR_SIGNAL.signal(false);
+        usb_msg("SD ready");
+
+        loop {
+            let msg = match pending.take() {
+                Some(msg) => msg,
+                None => LOGS.receive().await,
+            };
+
+            usb_msg("logged");
+
+            if sd.log(msg.as_bytes()).await.is_err() {
+                pending = Some(msg);
+                usb_msg("logging error");
+                ERROR_SIGNAL.signal(true);
+                break;
+            }
+        }
+    }
+}
+
+fn usb_msg(text: &str) {
+    if let Ok(msg) = String::try_from(text) {
+        let _ = USB_MESSAGES.try_send(msg);
+    }
+}

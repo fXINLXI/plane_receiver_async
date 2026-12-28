@@ -196,8 +196,8 @@ impl Sd {
                 0x01 => {}
                 r => return Err(SdError::BadResponse(r)),
             }
-            if start.elapsed() > Duration::from_millis(10000) {
-                // return Err(SdError::Timeout);
+            if start.elapsed() > Duration::from_millis(1500) {
+                return Err(SdError::Timeout);
             }
             Timer::after_millis(10).await;
         }
@@ -228,11 +228,7 @@ impl Sd {
 
     /// reads entire block of data and writes it to buf mutable reference
     #[allow(dead_code)]
-    pub async fn read_block(
-        &mut self,
-        block: u32,
-        buf: &mut [u8; BLOCK_SIZE],
-    ) -> Result<(), SdError> {
+    async fn read_block(&mut self, block: u32, buf: &mut [u8; BLOCK_SIZE]) -> Result<(), SdError> {
         let r = self.command(17, block, 0xFF).await?;
         if r != 0x00 {
             let _ = self.end().await;
@@ -247,11 +243,7 @@ impl Sd {
 
     /// writes entire block of data
     #[allow(dead_code)]
-    pub async fn write_block(
-        &mut self,
-        block: u32,
-        data: &[u8; BLOCK_SIZE],
-    ) -> Result<(), SdError> {
+    async fn write_block(&mut self, block: u32, data: &[u8; BLOCK_SIZE]) -> Result<(), SdError> {
         let r = self.command(24, block, 0xFF).await?;
         if r != 0x00 {
             let _ = self.end().await;
@@ -266,7 +258,7 @@ impl Sd {
 
     ///writes how many bytes you want to sd card after some offset
     #[allow(dead_code)]
-    pub async fn write_bytes(&mut self, offset: u64, data: &[u8]) -> Result<(), SdError> {
+    async fn write_bytes(&mut self, offset: u64, data: &[u8]) -> Result<(), SdError> {
         let mut pos = 0usize;
         let mut off = offset;
         while pos < data.len() {
@@ -289,7 +281,7 @@ impl Sd {
 
     ///reads how many bytes you want from sd card after some offset
     #[allow(dead_code)]
-    pub async fn read_bytes(&mut self, offset: u64, out: &mut [u8]) -> Result<(), SdError> {
+    async fn read_bytes(&mut self, offset: u64, out: &mut [u8]) -> Result<(), SdError> {
         let mut pos = 0usize;
         let mut off = offset;
         while pos < out.len() {
@@ -357,7 +349,9 @@ impl Sd {
                 0xFF => {}
                 e => return Err(SdError::BadResponse(e)),
             }
-            if start.elapsed() > Duration::from_millis(500) {
+
+            // 200ms timeout
+            if start.elapsed() > Duration::from_millis(200) {
                 return Err(SdError::Timeout);
             }
         }
@@ -386,6 +380,8 @@ impl Sd {
             if b[0] == 0xFF {
                 return Ok(());
             }
+
+            // 500ms timeout
             if start.elapsed() > Duration::from_millis(500) {
                 return Err(SdError::Timeout);
             }
@@ -396,9 +392,9 @@ impl Sd {
 
     #[allow(dead_code)]
     async fn transfer(&mut self, buf: &mut [u8]) -> Result<(), SdError> {
-        // 50ms timeout
+        // 100ms timeout
         let result =
-            match with_timeout(Duration::from_millis(500), self.spi.transfer_in_place(buf)).await {
+            match with_timeout(Duration::from_millis(100), self.spi.transfer_in_place(buf)).await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(e)) => Err(SdError::Spi(e)),
                 Err(_) => Err(SdError::Timeout),
@@ -412,7 +408,8 @@ impl Sd {
 
     #[allow(dead_code)]
     async fn send(&mut self, data: &[u8]) -> Result<(), SdError> {
-        let result = match with_timeout(Duration::from_millis(500), self.spi.write(data)).await {
+        // 100ms timeout
+        let result = match with_timeout(Duration::from_millis(100), self.spi.write(data)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(SdError::Spi(e)),
             Err(_) => Err(SdError::Timeout),
