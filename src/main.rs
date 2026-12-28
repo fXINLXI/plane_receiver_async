@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time;
+
 use embassy_rp::bind_interrupts;
 use embassy_rp::spi::Config as SpiConfig;
 use embassy_rp::spi::Spi;
@@ -34,11 +36,13 @@ static ERROR_SIGNAL: Signal<ThreadModeRawMutex, bool> = Signal::new();
 static ABORT: Signal<ThreadModeRawMutex, bool> = Signal::new();
 static USB_MESSAGES: Channel<ThreadModeRawMutex, String<32>, 2> = Channel::new();
 
+pub const DEBUG_MODE: bool = false;
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
-    let led = Output::new(p.PIN_23, gpio::Level::Low);
+    let led = Output::new(p.PIN_25, gpio::Level::Low);
     spawner.spawn(error_blink(led).unwrap());
 
     let UsbController { tx, rx: _ } = UsbController::new(&spawner, p.USB);
@@ -74,8 +78,22 @@ async fn main(spawner: Spawner) {
 
     let mut microSD = sd::Sd::new(spi0, sd_cs, sd_det);
 
-    if microSD.init().await.is_err() {
+    if let Err(e) = microSD.init().await {
         let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD init error").unwrap());
+        loop {
+            Timer::after_millis(1000).await;
+        }
+    }
+    Timer::after_millis(10).await;
+    let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD init finished").unwrap());
+
+    Timer::after_millis(10).await;
+    if let Err(e) = microSD.start_logging().await {
+        ERROR_SIGNAL.signal(true);
+    } else if let Err(e) = microSD.log(b"test").await {
+        ERROR_SIGNAL.signal(true);
+    } else {
+        let _ = USB_MESSAGES.try_send(String::try_from("SD end log").unwrap());
     }
 
     let i2c = I2c::new_async(p.I2C0, p.PIN_13, p.PIN_12, Irqs, i2c::Config::default());

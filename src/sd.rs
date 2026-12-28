@@ -4,8 +4,12 @@ use embassy_rp::{
     spi::{self, Async, Spi},
 };
 use embassy_time::{Duration, Instant, Timer, with_timeout};
+use heapless::String;
 
-use crate::sd::SdError::WrongCardType;
+use crate::{
+    DEBUG_MODE, USB_MESSAGES,
+    sd::SdError::{Overflow, WrongCardType},
+};
 
 pub const BLOCK_SIZE: usize = 512;
 
@@ -16,11 +20,14 @@ pub enum SdError {
     NoCard,
     BadResponse(u8),
     WrongCardType,
+    Overflow,
 }
 pub struct Sd {
     spi: Spi<'static, SPI0, Async>,
     cs: Output<'static>,
     pub sd_det: Input<'static>,
+    start_offset: u64,
+    end_addr_nr: u8,
 }
 
 impl Sd {
@@ -32,7 +39,13 @@ impl Sd {
         sd_det: Input<'static>,
     ) -> Sd {
         cs.set_high();
-        Sd { spi, cs, sd_det }
+        Sd {
+            spi,
+            cs,
+            sd_det,
+            start_offset: 0,
+            end_addr_nr: 0,
+        }
     }
 
     #[allow(dead_code)]
@@ -44,10 +57,22 @@ impl Sd {
     #[allow(dead_code)]
     pub async fn init(&mut self) -> Result<(), SdError> {
         if self.sd_det.is_high() {
+            if DEBUG_MODE {
+                let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD not detected").unwrap());
+            }
             return Err(SdError::NoCard);
         }
 
+        if DEBUG_MODE {
+            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD detected").unwrap());
+        }
+
         self.spi.set_frequency(200000);
+
+        if DEBUG_MODE {
+            let _ = USB_MESSAGES
+                .try_send(String::<32>::try_from("SD frequency set to 200kHz").unwrap());
+        }
 
         // wait for sd card to get ready
         let _ = self.end().await;
@@ -56,11 +81,63 @@ impl Sd {
         }
 
         self.reset().await?; //CMD0
+
+        if DEBUG_MODE {
+            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD reset done").unwrap());
+        }
+
         self.check_version().await?; //CMD8
+
+        if DEBUG_MODE {
+            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD version correct").unwrap());
+        }
+
         self.start_init().await?; //ACMD41
+
+        if DEBUG_MODE {
+            let _ =
+                USB_MESSAGES.try_send(String::<32>::try_from("SD init started correctly").unwrap());
+        }
+
         self.check_addressing().await?; //CMD58
 
+        if DEBUG_MODE {
+            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD addressing correct").unwrap());
+        }
+
         self.spi.set_frequency(4_000_000);
+
+        if DEBUG_MODE {
+            let _ =
+                USB_MESSAGES.try_send(String::<32>::try_from("SD frequency set to 4Mhz").unwrap());
+        }
+
+        Ok(())
+    }
+
+    pub async fn start_logging(&mut self) -> Result<(), SdError> {
+        let mut buf = [0u8; BLOCK_SIZE];
+        self.read_block(0, &mut buf).await?;
+        let mut addr = 512;
+        for addr_nr in 0..BLOCK_SIZE / 8 {
+            self.start_offset = addr;
+            addr = u64::from_be_bytes(buf[&addr_nr * 8..&addr_nr * 8 + 8].try_into().unwrap());
+            if addr == 0 {
+                self.end_addr_nr = u8::try_from(addr_nr).unwrap();
+                return Ok(());
+            }
+        }
+        Err(Overflow)
+    }
+
+    pub async fn log(&mut self, data: &[u8]) -> Result<(), SdError> {
+        self.write_bytes(self.start_offset, data).await?;
+        self.start_offset = self.start_offset + u64::try_from(data.len()).unwrap();
+        self.write_bytes(
+            self.end_addr_nr as u64 * 8,
+            &self.start_offset.to_be_bytes(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -119,8 +196,8 @@ impl Sd {
                 0x01 => {}
                 r => return Err(SdError::BadResponse(r)),
             }
-            if start.elapsed() > Duration::from_millis(1000) {
-                return Err(SdError::Timeout);
+            if start.elapsed() > Duration::from_millis(10000) {
+                // return Err(SdError::Timeout);
             }
             Timer::after_millis(10).await;
         }
@@ -280,7 +357,7 @@ impl Sd {
                 0xFF => {}
                 e => return Err(SdError::BadResponse(e)),
             }
-            if start.elapsed() > Duration::from_millis(200) {
+            if start.elapsed() > Duration::from_millis(500) {
                 return Err(SdError::Timeout);
             }
         }
@@ -309,7 +386,7 @@ impl Sd {
             if b[0] == 0xFF {
                 return Ok(());
             }
-            if start.elapsed() > Duration::from_millis(260) {
+            if start.elapsed() > Duration::from_millis(500) {
                 return Err(SdError::Timeout);
             }
         }
@@ -321,7 +398,7 @@ impl Sd {
     async fn transfer(&mut self, buf: &mut [u8]) -> Result<(), SdError> {
         // 50ms timeout
         let result =
-            match with_timeout(Duration::from_millis(50), self.spi.transfer_in_place(buf)).await {
+            match with_timeout(Duration::from_millis(500), self.spi.transfer_in_place(buf)).await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(e)) => Err(SdError::Spi(e)),
                 Err(_) => Err(SdError::Timeout),
@@ -335,7 +412,7 @@ impl Sd {
 
     #[allow(dead_code)]
     async fn send(&mut self, data: &[u8]) -> Result<(), SdError> {
-        let result = match with_timeout(Duration::from_millis(50), self.spi.write(data)).await {
+        let result = match with_timeout(Duration::from_millis(500), self.spi.write(data)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(SdError::Spi(e)),
             Err(_) => Err(SdError::Timeout),
