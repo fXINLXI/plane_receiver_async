@@ -115,6 +115,7 @@ impl Sd {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn start_logging(&mut self) -> Result<(), SdError> {
         let mut buf = [0u8; BLOCK_SIZE];
         self.read_block(0, &mut buf).await?;
@@ -130,6 +131,7 @@ impl Sd {
         Err(Overflow)
     }
 
+    #[allow(dead_code)]
     pub async fn log(&mut self, data: &[u8]) -> Result<(), SdError> {
         self.write_bytes(self.start_offset, data).await?;
         self.start_offset = self.start_offset + u64::try_from(data.len()).unwrap();
