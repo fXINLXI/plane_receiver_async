@@ -7,7 +7,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 
 use crate::{
-    DEBUG_MODE, USB_MESSAGES,
+    DEBUG_MODE, LOGS, USB_MESSAGES,
     sd::SdError::{Overflow, WrongCardType},
 };
 
@@ -57,21 +57,15 @@ impl Sd {
     #[allow(dead_code)]
     pub async fn init(&mut self) -> Result<(), SdError> {
         if self.sd_det.is_high() {
-            if DEBUG_MODE {
-                let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD not detected").unwrap());
-            }
             return Err(SdError::NoCard);
         }
-
         if DEBUG_MODE {
-            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD detected").unwrap());
+            usb_msg("SD detected").await;
         }
 
         self.spi.set_frequency(200000);
-
         if DEBUG_MODE {
-            let _ = USB_MESSAGES
-                .try_send(String::<32>::try_from("SD frequency set to 200kHz").unwrap());
+            usb_msg("SD frequency set to 200kHz").await;
         }
 
         // wait for sd card to get ready
@@ -81,35 +75,28 @@ impl Sd {
         }
 
         self.reset().await?; //CMD0
-
         if DEBUG_MODE {
-            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD reset done").unwrap());
+            usb_msg("SD reset done").await;
         }
 
         self.check_version().await?; //CMD8
-
         if DEBUG_MODE {
-            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD version correct").unwrap());
+            usb_msg("SD version correct").await;
         }
 
         self.start_init().await?; //ACMD41
-
         if DEBUG_MODE {
-            let _ =
-                USB_MESSAGES.try_send(String::<32>::try_from("SD init started correctly").unwrap());
+            usb_msg("SD init started correctly").await;
         }
 
         self.check_addressing().await?; //CMD58
-
         if DEBUG_MODE {
-            let _ = USB_MESSAGES.try_send(String::<32>::try_from("SD addressing correct").unwrap());
+            usb_msg("SD addressing correct").await;
         }
 
         self.spi.set_frequency(4_000_000);
-
         if DEBUG_MODE {
-            let _ =
-                USB_MESSAGES.try_send(String::<32>::try_from("SD frequency set to 4Mhz").unwrap());
+            usb_msg("SD frequency set to 4Mhz").await;
         }
 
         Ok(())
@@ -125,6 +112,7 @@ impl Sd {
             addr = u64::from_be_bytes(buf[&addr_nr * 8..&addr_nr * 8 + 8].try_into().unwrap());
             if addr == 0 {
                 self.end_addr_nr = u8::try_from(addr_nr).unwrap();
+                sd_log("NEW LOG: ").await;
                 return Ok(());
             }
         }
@@ -438,5 +426,19 @@ impl Sd {
     async fn flush(&mut self) -> Result<(), SdError> {
         let mut buf: [u8; 1] = [0xff];
         self.transfer(&mut buf).await
+    }
+}
+
+///////
+
+async fn usb_msg(text: &str) {
+    if let Ok(msg) = String::try_from(text) {
+        let _ = with_timeout(Duration::from_millis(500), USB_MESSAGES.send(msg)).await;
+    }
+}
+
+async fn sd_log(text: &str) {
+    if let Ok(msg) = String::try_from(text) {
+        let _ = with_timeout(Duration::from_millis(500), LOGS.send(msg)).await;
     }
 }
